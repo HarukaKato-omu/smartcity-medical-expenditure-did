@@ -8,8 +8,7 @@ downloadable `summary.txt` / `estimates.csv` / `plot.pdf` — **without the data
 It runs the main estimator of this repository's R pipeline (`../did_functions.R`) as Python in WebAssembly
 (Pyodide: numpy, pandas, scipy) inside a Web Worker on the visitor's machine.
 
-**Web tool (GitHub Pages):** `../docs/index.html`, served at
-`https://harukakato-omu.github.io/smartcity-medical-expenditure-did/` once Pages is enabled.
+**Web tool:** https://harukakato-omu.github.io/smartcity-medical-expenditure-did/ (`../docs/index.html`)
 
 ## What it computes
 
@@ -44,27 +43,13 @@ web/did_core.py           the algorithm (also importable in Python: see below)
 web/template.html         the page; {{DID_CORE}} is inlined by the build script
 web/build_site.py         template.html + did_core.py -> docs/index.html
 web/tests/test_core.py    runs the core on the generated demo panel and checks the point estimate
-docs/index.html           the built page served by GitHub Pages (at the repository root, as Pages requires)
+docs/index.html           the built page, published at the address above
 ```
 
 No data file is part of the repository. The "Load demo data" button generates a random panel in the browser
 (`did_core.make_demo()`: a small panel of one exposed town and 12 control municipalities with a built-in decrease
 after onset, with the columns of the file analyzed in the article, a fictitious period and fictitious area codes); it is not
 derived from any real data.
-
-## Deploy on GitHub Pages
-
-1. Push the repository to GitHub.
-2. *Settings → Pages → Build and deployment → Source: Deploy from a branch → Branch: `main`, folder `/docs`*.
-3. The page is served at `https://harukakato-omu.github.io/smartcity-medical-expenditure-did/`.
-
-After editing `template.html` or `did_core.py`, rebuild from the repository root and commit `docs/index.html`:
-
-```
-python web/build_site.py
-```
-
-(`--repo-url URL` changes the repository link shown on the page, e.g. for a fork.)
 
 The page loads the Python runtime from the Pyodide CDN (`https://cdn.jsdelivr.net/pyodide/v314.0.7/full/`,
 cached by the browser after first use) and Plotly from cdnjs. Nothing else is fetched; the CSV is parsed and
@@ -185,11 +170,8 @@ This tool is an outcome of research supported by the following grants. Haruka Ka
 
 ---
 
-### 日本語メモ（公開手順）
+### 日本語メモ
 
-1. リポジトリ `smartcity-medical-expenditure-did` を GitHub に push する。
-2. *Settings → Pages → Source: Deploy from a branch → main / `/docs`* を選ぶ。
-3. 数分後 `https://harukakato-omu.github.io/smartcity-medical-expenditure-did/` で公開される。
-4. `web/template.html` や `web/did_core.py` を直した後は、リポジトリの直下で `python web/build_site.py` を実行して `docs/index.html` を作り直し、commit する。
+Webツール：https://harukakato-omu.github.io/smartcity-medical-expenditure-did/
 
 計算はすべて閲覧者のブラウザ内（Pyodide）で完結し、CSV はどこにも送信されない。データファイルはリポジトリに含めていない（デモデータはブラウザ内で生成する乱数で、論文のファイルと同じ形をとるが、期間・市町村コード・郵便番号はすべて架空）。

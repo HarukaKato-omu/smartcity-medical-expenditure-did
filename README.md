@@ -8,7 +8,9 @@ Replication code for:
 
 This repository contains the R pipeline used to evaluate whether the smart city project of Toyono Town, Osaka Prefecture (national selection in August 2021; policy onset September 2021) was followed by a change in residents' medical expenditure. Registrants of the prefectural mHealth app who are enrolled in National Health Insurance (NHI) are followed at the individual level from January 2018 to March 2025, and Toyono registrants are compared with registrants in 29 non-selected municipalities by a person-level doubly robust difference-in-differences (DID) estimator. Because only one municipality was treated, 95% confidence intervals and p-values are derived from placebo estimates for pseudo-districts of the control municipalities. The pipeline reproduces all model-based quantities in the article: the main estimates for total and non-inpatient medical expenditure, the behavioral outcomes (daily steps, self-monitoring, outpatient visit days, check-up recording), the event studies, the alternative definitions of policy onset, the placebo tests in time, the split of the follow-up period, and the checks on samples, outcome scales, control groups and estimators.
 
-The repository also holds a browser tool (`docs/index.html`) that runs the main estimator on a CSV panel chosen by the visitor, without the data leaving the browser (see "Web tool").
+**Web tool:** https://harukakato-omu.github.io/smartcity-medical-expenditure-did/
+
+The web tool runs the main estimator in the browser on a CSV panel chosen by the visitor, without the data leaving the browser (see "Web tool"). Its page is `docs/index.html`.
 
 ## Repository structure
 
@@ -20,14 +22,14 @@ The repository also holds a browser tool (`docs/index.html`) that runs the main 
 ├── data/
 │   └── schema.csv                       # Variable definitions and sources of the five input files and of the web-tool file (no data)
 ├── docs/
-│   └── index.html                       # Web tool: DID in the browser (built page, served by GitHub Pages)
+│   └── index.html                       # Web tool: DID in the browser (the published page)
 ├── web/                                 # Source of the web tool
 │   ├── did_core.py                      # The main estimator in Python (runs in the browser; importable)
 │   ├── template.html                    # The page; did_core.py is inlined by the build script
 │   ├── build_site.py                    # template.html + did_core.py -> docs/index.html
 │   ├── tests/test_core.py               # Checks the point estimate against a row-wise computation
 │   ├── requirements.txt
-│   └── README.md                        # Method, CSV format, security and deployment of the web tool
+│   └── README.md                        # Method, CSV format and security of the web tool
 ├── .gitignore                           # Prevents accidental data/output commits
 ├── CITATION.cff
 ├── LICENSE
@@ -89,7 +91,7 @@ Table 1 (implementation timeline) is compiled from public documents, and Figure 
 
 ## Web tool
 
-`docs/index.html` is a static page that computes the article's main estimator in the visitor's browser: the person-level doubly robust DID, the placebo-based 95% CI and p-value from pseudo-districts, and the event study. The visitor chooses a person-by-month CSV (or `.csv.gz`), the columns for the outcome, the exposure group, the covariates, the area and the sub-area, and the policy onset; everything else is fixed as in the article (persons with at least 12 months on each side of the onset, 100 placebo draws per pseudo-district, 95% intervals, six-month event-study bins). The computation runs as Python in WebAssembly (Pyodide) on the visitor's machine, and the file is not sent anywhere.
+The web tool is published at https://harukakato-omu.github.io/smartcity-medical-expenditure-did/ (`docs/index.html`). It is a static page that computes the article's main estimator in the visitor's browser: the person-level doubly robust DID, the placebo-based 95% CI and p-value from pseudo-districts, and the event study. The visitor chooses a person-by-month CSV (or `.csv.gz`), the columns for the outcome, the exposure group, the covariates, the area and the sub-area, and the policy onset; everything else is fixed as in the article (persons with at least 12 months on each side of the onset, 100 placebo draws per pseudo-district, 95% intervals, six-month event-study bins). The computation runs as Python in WebAssembly (Pyodide) on the visitor's machine, and the file is not sent anywhere.
 
 - **Relation to the R pipeline.** `web/did_core.py` implements the main specification of `did_functions.R`. On a simulated panel of 1.1 million person-months the cohort, the means, the unadjusted and doubly robust estimates, the event-study coefficients and standard errors and the pre-trend test agree with the R code to about 1e-9. The placebo-based interval and p-value agree within Monte-Carlo error but not digit for digit, because the two languages use different random-number generators. The values in the article are those of the R pipeline.
 - **From the R pipeline to the page.** Step S1 of the pipeline writes `data/did_web_panel_cohort.csv`: one row per person and eligible month of the medical-expenditure cohort, with the winsorized total medical expenditure, outpatient days, exposure group, age cell, sex, municipality and postal code (`data/schema.csv`). Chosen in the page with the columns below and policy onset 2021-09, this file returns the cohort, the pseudo-districts and the doubly robust estimates of S2 for total medical expenditure and outpatient days. On simulated inputs the page's estimates from this file equal those in `output/did_summary.csv`.
@@ -105,8 +107,6 @@ Table 1 (implementation timeline) is compiled from public documents, and Figure 
 
 - **Scope.** The page covers one outcome at a time under the main specification. It does not winsorize the outcome, select control municipalities or build the cohort; the R pipeline does these before it writes the file. The other analyses of the article (alternative onsets, placebo tests in time, check-up recording, further checks) are in the R pipeline only.
 - **Data.** No data file is part of the page or of this repository. The "Load demo data" button generates a small random panel in the browser with the columns of the analyzed file; its period (2001-01 to 2004-12, onset 2003-01), municipality codes (99xxxx) and postal codes (000-xxxx) are fictitious.
-- **Publishing the page.** *Settings → Pages → Build and deployment → Source: Deploy from a branch → Branch: `main`, folder `/docs`*. The page is then served at `https://harukakato-omu.github.io/smartcity-medical-expenditure-did/`.
-- **Rebuilding.** After editing `web/template.html` or `web/did_core.py`, run `python web/build_site.py` from the repository root and commit `docs/index.html`.
 
 `web/README.md` documents the method step by step, the CSV format, the security design (Content-Security-Policy, no backend) and the checks that were run.
 
