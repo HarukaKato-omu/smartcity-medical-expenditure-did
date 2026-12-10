@@ -1,0 +1,23 @@
+# Data are never committed (data/schema.csv is the only tracked file in data/)
+data/*
+!data/schema.csv
+# Belt and braces: block stray data files anywhere else in the tree
+*.csv
+*.csv.gz
+*.xlsx
+!data/schema.csv
+
+# Generated outputs
+output/
+report/
+*.rds
+
+# Python (web tool)
+__pycache__/
+*.pyc
+
+# R session files
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store

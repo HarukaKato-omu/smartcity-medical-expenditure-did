@@ -1,0 +1,932 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Upload a person-by-month CSV panel and estimate a doubly robust difference-in-differences with placebo-based inference for a single treated area. Everything runs in your browser; no data is uploaded.">
+<!-- Content Security Policy, enforced by the browser: scripts only from this file and the two pinned CDNs,
+     network connections only to cdn.jsdelivr.net (the Python runtime), no form submission, no image beacons.
+     'unsafe-eval' is required by Pyodide's Emscripten glue (WebAssembly + EM_JS); it does not open any network path. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src blob: https://cdn.jsdelivr.net; connect-src https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; form-action 'none'; base-uri 'none'; object-src 'none'">
+<title>DID in the Browser</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root {
+  --bg: #f4f6f9; --surface: #ffffff; --fg: #1b2230; --muted: #5f6a7a; --line: #d8dee7;
+  --accent: #1f5fae; --accent-soft: #e6eef9; --mark: #d6342c; --warn-soft: #fff3df; --warn-fg: #7a4b00;
+  --ok-soft: #e3f3e8; --ok-fg: #1d5f36;
+  /* plot colors */
+  --c-es: #1f5fae; --c-es-band: #7ba7cc; --c-bar: #b9c1cc;
+  --font-body: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1216; --surface: #171b21; --fg: #e4e8ee; --muted: #98a3b3; --line: #2a313b;
+    --accent: #6aa6f2; --accent-soft: #1b2a40; --mark: #ff6a5f; --warn-soft: #3a2a10; --warn-fg: #f3c272;
+    --ok-soft: #14301f; --ok-fg: #8fd3a6; color-scheme: dark;
+    --c-es: #6aa6f2; --c-es-band: #4a78b0; --c-bar: #4a5362;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1216; --surface: #171b21; --fg: #e4e8ee; --muted: #98a3b3; --line: #2a313b;
+  --accent: #6aa6f2; --accent-soft: #1b2a40; --mark: #ff6a5f; --warn-soft: #3a2a10; --warn-fg: #f3c272;
+  --ok-soft: #14301f; --ok-fg: #8fd3a6; color-scheme: dark;
+  --c-es: #6aa6f2; --c-es-band: #4a78b0; --c-bar: #4a5362;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.55; margin: 0; }
+.wrap { max-width: 1240px; margin: 0 auto; padding-block: 24px 48px; padding-inline: 16px; }
+header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; justify-content: space-between; margin-bottom: 20px; }
+.eyebrow { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
+h1 { font-size: clamp(22px, 2.6vw, 30px); font-weight: 600; line-height: 1.2; margin: 0; text-wrap: balance; max-width: 34ch; }
+.lang { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.lang button { background: var(--surface); color: var(--muted); border: 0; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+.lang button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.grid { display: grid; grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; min-width: 0; }
+.panel h2 { font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 0 0 14px; }
+.panel h2 + .sub { margin-top: -8px; }
+.sub { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
+
+/* file drop */
+.drop { display: block; border: 1.5px dashed var(--line); border-radius: 8px; padding: 16px; text-align: center; color: var(--muted); font-size: 13.5px; cursor: pointer; transition: background .15s, border-color .15s; }
+.drop:hover, .drop.over { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); }
+.drop strong { color: var(--fg); font-weight: 500; }
+.drop input { display: none; }
+.file-meta { font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); margin: 8px 0 0; word-break: break-all; }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+
+/* fields */
+fieldset { border: 0; padding: 0; margin: 16px 0 0; min-width: 0; }
+legend { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; padding: 0; margin-bottom: 8px; }
+.field { display: grid; grid-template-columns: 1fr minmax(0, 1.3fr); gap: 6px 12px; align-items: center; margin-bottom: 10px; }
+.field label { font-weight: 500; font-size: 14px; }
+.field .hint { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); margin-top: -4px; }
+select, input[type=number], input[type=text] { width: 100%; font: inherit; font-size: 13.5px; font-family: var(--font-mono); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+input[type=number] { text-align: right; font-variant-numeric: tabular-nums; }
+.checks { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow: auto; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.checks label { display: flex; gap: 8px; align-items: center; font-family: var(--font-mono); font-size: 13px; font-weight: 400; }
+.checks input { accent-color: var(--accent); }
+.inline { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.inline input[type=checkbox] { accent-color: var(--accent); }
+details { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; }
+summary { cursor: pointer; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+details .field { margin-top: 10px; }
+
+.run { width: 100%; margin-top: 16px; padding: 10px 14px; background: var(--accent); color: #fff; border: 0; border-radius: 8px; font: inherit; font-size: 15px; font-weight: 500; cursor: pointer; }
+.run:disabled { opacity: .5; cursor: not-allowed; }
+.status { margin: 10px 0 0; font-size: 13px; color: var(--muted); min-height: 1.4em; }
+.status.err { color: var(--mark); }
+.progress { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: 8px; display: none; }
+.progress.on { display: block; }
+.progress i { display: block; height: 100%; width: 35%; background: var(--accent); border-radius: 2px; animation: slide 1.2s infinite ease-in-out; }
+@keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+
+/* reading */
+.reading { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 16px; }
+.reading .label { font-size: 13px; color: var(--muted); }
+.reading .value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 32px; font-weight: 500; line-height: 1.15; margin: 2px 0 0; }
+.reading .value small { font-size: 15px; color: var(--muted); font-weight: 400; margin-left: 6px; }
+.reading .value-sm { font-size: 24px; }
+.reading .label + .value { margin-top: 2px; }
+.reading .ci + .label { margin-top: 10px; }
+.reading .ci { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 14.5px; margin: 4px 0 10px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--accent-soft); color: var(--fg); margin-right: 6px; margin-bottom: 4px; }
+.chip.warn { background: var(--warn-soft); color: var(--warn-fg); border-color: transparent; }
+.chip.ok { background: var(--ok-soft); color: var(--ok-fg); border-color: transparent; }
+.chip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.chip.warn::before { background: var(--warn-fg); }
+.chip.ok::before { background: var(--ok-fg); }
+
+/* plot */
+.plot-panel { padding: 12px 8px 4px; }
+#plot { width: 100%; min-width: 0; height: 640px; }
+.caption { font-size: 13px; color: var(--muted); margin: 2px 12px 8px; }
+.empty { display: flex; align-items: center; justify-content: center; height: 640px; color: var(--muted); font-size: 14px; text-align: center; padding: 0 24px; }
+
+/* results */
+.results { margin-top: 20px; display: grid; grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 900px) { .results { grid-template-columns: 1fr; } }
+.results .wide { grid-column: 1 / -1; }
+.results pre { max-height: 560px; }
+.scroll { overflow-x: auto; }
+.results.hidden { display: none; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
+td:first-child, th:first-child { text-align: left; }
+td { font-family: var(--font-mono); }
+td:first-child { font-family: var(--font-body); }
+tr.sep td { border-bottom: 0; padding-top: 12px; }
+pre { font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin: 0; max-height: 420px; overflow: auto; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.btn { padding: 6px 12px; background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer; }
+.btn:hover { background: var(--accent-soft); border-color: var(--accent); }
+.btn:disabled { opacity: .5; cursor: wait; }
+.kv { font-size: 13px; color: var(--muted); margin: 10px 0 0; line-height: 1.7; }
+.kv b { color: var(--fg); font-weight: 500; }
+.note-warn { font-size: 13px; color: var(--warn-fg); background: var(--warn-soft); border-radius: 6px; padding: 8px 10px; margin-top: 10px; }
+.err-box { line-height: 1.5; }
+.err-box code { background: rgba(0,0,0,.06); color: inherit; }
+.chip.err { background: var(--warn-soft); color: var(--mark); border-color: transparent; }
+.chip.err::before { background: var(--mark); }
+.lit li { font-size: 13.5px; line-height: 1.6; }
+.lit li + li { margin-top: 8px; }
+.lit ul { padding-left: 18px; margin-top: 6px; }
+.lit ul li + li { margin-top: 6px; }
+.notes ol { padding-left: 20px; }
+.terms { background: var(--accent-soft); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px 16px; margin-bottom: 8px; }
+.terms h3 { margin-top: 0; }
+.terms pre { max-height: 220px; font-size: 12px; }
+
+.notes { margin-top: 24px; max-width: 76ch; }
+.notes h3 { font-size: 15px; margin: 18px 0 8px; }
+.notes p, .notes li { font-size: 14px; color: var(--fg); }
+.notes ul, .notes ol { padding-left: 18px; margin: 0; }
+.notes li + li { margin-top: 6px; }
+code { font-family: var(--font-mono); font-size: 13px; background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; }
+footer { margin-top: 28px; font-size: 13px; color: var(--muted); }
+a { color: var(--accent); }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <p class="eyebrow" data-i18n="eyebrow">Difference-in-differences · doubly robust · placebo inference · runs in your browser</p>
+      <h1 data-i18n="title">Person-level difference-in-differences from a CSV panel</h1>
+    </div>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" id="lang-en" aria-pressed="true">English</button>
+      <button type="button" id="lang-ja" aria-pressed="false">日本語</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <section class="panel" aria-labelledby="inputs-h">
+      <h2 id="inputs-h" data-i18n="inputs">Data and settings</h2>
+      <p class="sub"><span class="chip" id="rt-chip"></span></p>
+      <div class="note-warn err-box" id="env-warn" hidden></div>
+      <p class="sub" data-i18n="privacy">The file is read locally and never leaves your browser (see "Security" below).</p>
+
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept=".csv,text/csv,.txt,.gz,application/gzip">
+        <span data-i18n="dropText">Drop a CSV (.csv or .csv.gz) here or click to choose</span>
+      </label>
+      <p class="file-meta" id="file-meta"></p>
+      <p class="sub" style="margin:8px 0 0"><button type="button" class="linkbtn" id="demo" data-i18n="demo">Load demo data</button> · <button type="button" class="linkbtn" id="tmpl" data-i18n="template">Download demo data (CSV)</button></p>
+      <p class="sub" style="margin:6px 0 0; font-size:12.5px" data-i18n="demoNote">The demo data are random numbers laid out like the file analyzed in the article: a small panel of monthly records for one exposed town and 12 control municipalities, with a decrease built in after the onset. The period (2001-01 to 2004-12, onset 2003-01), the municipality codes (99xxxx) and the postal codes (000-xxxx) are fictitious.</p>
+
+      <fieldset id="cols" disabled>
+        <legend data-i18n="columns">Columns</legend>
+        <div class="field">
+          <label for="id-col" data-i18n="idCol">Person identifier</label>
+          <select id="id-col"></select>
+        </div>
+        <div class="field">
+          <label for="time-col" data-i18n="timeCol">Month</label>
+          <select id="time-col"></select>
+        </div>
+        <div class="field">
+          <label for="y-col" data-i18n="yCol">Outcome (y)</label>
+          <select id="y-col"></select>
+        </div>
+        <div class="field">
+          <label for="group-col" data-i18n="groupCol">Exposure group (1 / 0)</label>
+          <select id="group-col"></select>
+          <div class="hint" data-i18n="groupHint">1 for persons in the exposed area, 0 for the controls; fixed for each person.</div>
+        </div>
+        <div class="field">
+          <label data-i18n="covCols">Covariates (categories)</label>
+          <div class="checks" id="cov-cols"></div>
+          <div class="hint" data-i18n="covHint">Characteristics fixed before the policy, as categories (e.g. age band, sex). Optional; columns with more than 20 distinct values are not offered. Do not adjust for pre-period outcomes or for anything the policy could change.</div>
+        </div>
+        <div class="field">
+          <label for="area-col" data-i18n="areaCol">Area (e.g. municipality)</label>
+          <select id="area-col"></select>
+        </div>
+        <div class="field">
+          <label for="block-col" data-i18n="blockCol">Sub-area (e.g. postal code)</label>
+          <select id="block-col"></select>
+          <div class="hint" data-i18n="areaHint">Used only for inference: sub-areas of each control area are bundled into pseudo-districts as large as the exposed group. Without a sub-area, each control area is one placebo unit; without an area, only the point estimate is reported.</div>
+        </div>
+      </fieldset>
+
+      <fieldset id="design" disabled>
+        <legend data-i18n="design">Design</legend>
+        <div class="field">
+          <label for="onset" data-i18n="onsetLbl">Policy onset (first post-period month)</label>
+          <select id="onset"></select>
+          <div class="hint" id="design-hint"></div>
+        </div>
+      </fieldset>
+
+      <details>
+        <summary data-i18n="specTitle">Fixed specification (not adjustable)</summary>
+        <p class="hint" style="margin-top:8px" data-i18n="specText">Doubly robust difference-in-differences on person-level changes (post-period mean minus pre-period mean); persons with at least 12 observed months on each side of the onset; 100 placebo draws per pseudo-district; 95% intervals; random seed 20261126; event study in six-month bins with the six months before onset as the reference. The only analytic choices are the columns and the onset above, and both are written into every downloaded summary.</p>
+      </details>
+
+      <button type="button" class="run" id="run" disabled data-i18n="run">Run DID</button>
+      <p class="status" id="status" aria-live="polite"></p>
+      <div class="progress" id="progress"><i></i></div>
+      <div class="note-warn err-box" id="err-box" hidden></div>
+
+      <div class="reading" id="reading" hidden aria-live="polite">
+        <div class="label" data-i18n="readingEst">Doubly robust DID estimate (per person per month)</div>
+        <p class="value"><span id="est">—</span></p>
+        <div class="ci"><span id="ci-label">95% CI</span> <span id="est-ci">—</span></div>
+        <div class="label" data-i18n="readingRel">Relative to the exposed group's pre-period mean</div>
+        <p class="value value-sm"><span id="rel">—</span><small>%</small></p>
+        <span class="chip" id="sig-chip"></span><span class="chip" id="p-chip"></span>
+      </div>
+    </section>
+
+    <section class="panel plot-panel" aria-labelledby="plot-h">
+      <h2 id="plot-h" style="margin:4px 12px 6px" data-i18n="plotTitle">Event study and placebo distribution</h2>
+      <div id="plot"><div class="empty" id="plot-empty" data-i18n="plotEmpty">Load a CSV and run the analysis to see the event study and the placebo distribution here.</div></div>
+      <p class="caption" id="plot-cap"></p>
+    </section>
+  </div>
+
+  <div class="results hidden" id="results">
+    <section class="panel">
+      <h2 data-i18n="summaryTitle">Estimates</h2>
+      <table id="summary-table"></table>
+      <p class="kv" id="model-kv"></p>
+      <div class="note-warn" id="model-warn" hidden></div>
+      <div class="btns">
+        <button type="button" class="btn" id="dl-summary" data-i18n="dlSummary">Download summary.txt</button>
+        <button type="button" class="btn" id="dl-csv" data-i18n="dlCsv">Download estimates (CSV)</button>
+        <button type="button" class="btn" id="dl-pdf" data-i18n="dlPdf">Download figure (PDF)</button>
+        <button type="button" class="btn" id="dl-png" data-i18n="dlPng">Download figure (PNG)</button>
+      </div>
+      <p class="kv" id="dl-hint" data-i18n="dlHint">The CSV holds every estimate, the event study, the placebo estimates and the covariate balance before and after weighting. PDF/PNG are drawn with matplotlib; the first export loads matplotlib.</p>
+    </section>
+    <section class="panel">
+      <h2 data-i18n="reportTitle">Analysis report</h2>
+      <pre id="report"></pre>
+    </section>
+  </div>
+
+  <section class="notes">
+    <div class="terms" id="terms">
+      <h3 data-i18n="termsTitle">Use, citation and responsible use</h3>
+      <ol>
+        <li data-i18n="terms1">License. The code and this page are released under the MIT License (LICENSE in the repository): you may use, copy, modify and redistribute them freely, for academic, institutional or commercial purposes, as long as the copyright notice is kept. The demo data are random numbers generated in your browser, with a fictitious period and fictitious area codes. Outputs you compute from your own data are yours.</li>
+        <li data-i18n="terms2">Citation. If the tool or its outputs appear in a paper, report, thesis or policy document, cite the software and the paper that set out the design (text and BibTeX below; CITATION.cff in the repository, shown by GitHub under "Cite this repository").</li>
+        <li data-i18n="terms3">Responsible use. The computation is only as valid as the research design around it: running an arbitrary panel through this page does not produce a causal estimate. Learn from the paper below how the exposure, the control areas, the covariates and the onset were chosen, and what the estimate could and could not show, before interpreting or publishing an output. The author accepts no responsibility for conclusions drawn from misuse.</li>
+      </ol>
+      <div class="btns" style="margin-top:6px">
+        <button type="button" class="btn" id="copy-cite" data-i18n="copyCite">Copy citation (text)</button>
+        <button type="button" class="btn" id="copy-bib" data-i18n="copyBib">Copy BibTeX</button>
+        <span class="kv" id="copy-msg" style="margin:0;align-self:center"></span>
+      </div>
+      <pre id="cite-text" style="margin-top:10px">Kato, H. (2026). DID in the Browser: person-level difference-in-differences with placebo inference from a CSV panel (Version 1.0) [Software]. {{REPO_URL}}
+Kato, H. (under review). Evaluating a smart city project in a small-sized city through residents' medical expenditure: A difference-in-differences study of Toyono Town, Japan.</pre>
+      <pre id="cite-bib" hidden>@software{Kato2026DIDBrowser,
+  author  = {Kato, Haruka},
+  title   = {DID in the Browser: person-level difference-in-differences with placebo inference from a CSV panel},
+  version = {1.0},
+  year    = {2026},
+  url     = {{{REPO_URL}}}
+}
+@unpublished{Kato2026Toyono,
+  author = {Kato, Haruka},
+  title  = {Evaluating a smart city project in a small-sized city through residents' medical expenditure: A difference-in-differences study of Toyono Town, Japan},
+  note   = {Manuscript under review},
+  year   = {2026}
+}</pre>
+    </div>
+
+    <h3 data-i18n="howTitle">How to read this</h3>
+    <ul>
+      <li data-i18n="how1">For each person, the outcome is averaged over the months before and after the policy onset, and the change is the post-period mean minus the pre-period mean. The estimate compares the change in the exposed group with the change among the controls (difference-in-differences), with the doubly robust estimator of Sant'Anna and Zhao (2020): a propensity score for living in the exposed area and a regression of the change among the controls, both on the selected covariate categories.</li>
+      <li data-i18n="how2">Only one area is exposed, so standard errors from person-level sampling alone would understate the uncertainty (Conley and Taber, 2011; Ferman and Pinto, 2019). The interval and the p-value therefore ask how large an estimate arises when a group of the same size, drawn from one pseudo-district of the control areas, is treated as if it were exposed. The 95% CI is the estimate minus the 97.5th and 2.5th percentiles of these placebo estimates; the two-sided p-value is twice the smaller tail share. They vary slightly with the random seed.</li>
+      <li data-i18n="how3">The event study shows the difference between the groups in six-month bins relative to the six months before onset, with person and month fixed effects. Its bars reflect person-level sampling error only and are narrower than the placebo-based interval. Coefficients away from zero before onset cast doubt on parallel trends; a non-significant pre-trend test does not establish them.</li>
+      <li data-i18n="how4">The estimate is the difference from the average of the whole pre-period among persons observed long enough on both sides of the onset. It depends on the reference period and on who enters the cohort, and it says nothing about which service, if any, produced the difference. With a single exposed area, another event that occurred only there at the same time cannot be ruled out.</li>
+    </ul>
+    <h3 data-i18n="fmtTitle">CSV format</h3>
+    <ul>
+      <li data-i18n="fmt1">One header row; one row per person and month (months without a row are treated as not observed). A person identifier, a month (2021-09, 2021/09, 2021-09-01 or 202109), a numeric outcome, an exposure column (1 / 0), optional covariate categories, and optionally an area and a sub-area code for inference. Prepare the outcome before upload (for example, winsorize expenditure); the page does not transform it.</li>
+      <li data-i18n="fmt2">Example (the demo data): <code>person_id, month, total_expenditure, outpatient_days, exposed, age_cell, sex, city_code, postal_code</code>. UTF-8 or Shift_JIS encodings are accepted; Japanese headers are fine. Large files are held in the browser's memory: keep only the columns you need.</li>
+    </ul>
+    <h3 data-i18n="secTitle">Security: why the data cannot leave your browser</h3>
+    <ol>
+      <li data-i18n="sec1">This is a static page: there is no server, database or form behind it. The CSV is read with the browser's File API into memory and handed to a Web Worker in the same tab, where Python (Pyodide, WebAssembly) computes everything. The results are rendered from that memory; downloads are generated locally.</li>
+      <li data-i18n="sec2">The page makes exactly three kinds of network requests, all plain downloads that happen before and independently of your data: the Python runtime and packages from cdn.jsdelivr.net (pinned to Pyodide 314.0.7), Plotly from cdnjs.cloudflare.com, and the IBM Plex fonts from Google Fonts. None of these requests contains anything from your file.</li>
+      <li data-i18n="sec3">The browser enforces this through a Content-Security-Policy declared in the page: connections are allowed only to cdn.jsdelivr.net, form submission is disabled, images may not be loaded from the network (no tracking pixels), and scripts can come only from this file and the two pinned CDNs. Even a modified script could not open a connection elsewhere.</li>
+      <li data-i18n="sec4">You can verify it yourself: open the browser's developer tools (F12) → Network, run an analysis, and confirm that every request goes to those hosts and none is a POST. Stronger still: once the status reads "Runtime ready", disconnect from the network — the analysis still runs.</li>
+      <li data-i18n="sec5">The whole tool is one readable HTML file (source on GitHub); nothing is minified or obfuscated except the CDN libraries, which are pinned by version. Hosting on GitHub Pages serves the file as-is; GitHub Pages runs no server-side code.</li>
+      <li data-i18n="sec6">What this does not change: your browser extensions and your machine's own security remain your responsibility, and the CDNs see an ordinary download request (your IP address, no data). Whether your data-use agreement allows processing on your own machine in this way is for you to confirm. For fully offline use, the Pyodide distribution can be self-hosted next to this page.</li>
+    </ol>
+
+    <h3 data-i18n="runTitle">Runtime</h3>
+    <ul>
+      <li data-i18n="priv1">Python in WebAssembly via Pyodide (numpy, pandas, scipy), in an ES-module Web Worker so the page stays responsive. First use downloads several tens of MB and takes 20–60 s; afterwards the browser cache makes it near-instant. Requires a current Chrome, Edge, Firefox (≥ 114) or Safari (≥ 15), opened as a normal page — not inside a chat preview pane or sandboxed iframe, where network access and workers are disabled.</li>
+    </ul>
+
+    <h3 data-i18n="litTitle">Method, results and limitations: read the paper</h3>
+    <p class="sub" data-i18n="litIntro">This page only runs the computation. The research design behind it — how the exposure and the policy onset are defined, how the control areas are selected, which covariates are used, and the limitations (one treated area, a self-selected cohort, dependence on the reference period and on a few large changes) — is set out in the paper below. Read it before interpreting or citing an output of this tool.</p>
+    <ul class="lit">
+      <li><b data-i18n="litMethod">Method</b>
+        <ul>
+          <li>Sant'Anna P.H.C., Zhao J. (2020). Doubly robust difference-in-differences estimators. <em>Journal of Econometrics</em>, 219, 101–122. <a href="https://doi.org/10.1016/j.jeconom.2020.06.003" target="_blank" rel="noopener">doi:10.1016/j.jeconom.2020.06.003</a></li>
+          <li>Conley T.G., Taber C.R. (2011). Inference with "difference in differences" with a small number of policy changes. <em>Review of Economics and Statistics</em>, 93, 113–125. <a href="https://doi.org/10.1162/REST_a_00049" target="_blank" rel="noopener">doi:10.1162/REST_a_00049</a></li>
+          <li>Ferman B., Pinto C. (2019). Inference in differences-in-differences with few treated groups and heteroskedasticity. <em>Review of Economics and Statistics</em>, 101, 452–467. <a href="https://doi.org/10.1162/rest_a_00759" target="_blank" rel="noopener">doi:10.1162/rest_a_00759</a></li>
+        </ul>
+      </li>
+      <li><b data-i18n="litPapers">Paper</b>
+        <ul>
+          <li>Kato H. (under review). Evaluating a smart city project in a small-sized city through residents' medical expenditure: A difference-in-differences study of Toyono Town, Japan. <span data-i18n="litCode">Replication code:</span> <a href="https://github.com/HarukaKato-omu/smartcity-medical-expenditure-did" target="_blank" rel="noopener">smartcity-medical-expenditure-did</a></li>
+        </ul>
+      </li>
+    </ul>
+
+    <h3 data-i18n="ackTitle">Acknowledgment</h3>
+    <p data-i18n="ackText">This tool is an outcome of research supported by the following grants. Haruka Kato was supported by the JST COI-Next (JPMJPF2115) and OMU Co-Creation Research Incubation Fund.</p>
+  </section>
+
+  <footer>
+    <span data-i18n="footer">Code and build scripts:</span> <a id="repo-link" href="{{REPO_URL}}" target="_blank" rel="noopener">GitHub repository</a> · <span id="built">built {{BUILT}}</span> · <span id="runtime"></span>
+  </footer>
+</div>
+
+<!-- Python sources, read as text and sent to the engine (worker). Never executed as JS. -->
+<script type="text/x-python" id="did-core">
+{{DID_CORE}}
+</script>
+<script type="text/x-python" id="did-glue">
+import json, warnings
+warnings.simplefilter("ignore")
+_STATE = {}
+
+def js_load(text):
+    df, info = load_csv(text)
+    _STATE["df"] = df
+    return json.dumps(info)
+
+def js_demo():
+    df = make_demo()
+    _STATE["df"] = df
+    info = describe(df)
+    info["demo_onset"] = DEMO_ONSET
+    return json.dumps(info)
+
+def js_demo_csv():
+    return make_demo().to_csv(index=False)
+
+def js_months(time_col):
+    t = month_index(_STATE["df"][time_col])
+    bad = int(t.isna().sum())
+    u = sorted(set(t.dropna().astype(int).tolist()))
+    return json.dumps({"months": [month_label(v) for v in u], "bad": bad})
+
+def js_run(cfg_json):
+    cfg = json.loads(cfg_json)
+    P = prepare(_STATE["df"], cfg["id_col"], cfg["time_col"], cfg["y_col"], cfg["group_col"], cfg["cov_cols"],
+                cfg.get("area_col") or None, cfg.get("block_col") or None)
+    res = run_did(P, cfg["onset"], int(cfg["min_periods"]), n_draws=cfg["n_draws"], seed=cfg["seed"], alpha=cfg["alpha"],
+                  progress=lambda s: js_progress(str(s)))
+    _STATE["res"] = res
+    return json.dumps(result_to_json(res))
+
+def js_figure(fmt, dpi):
+    return make_figure(_STATE["res"], fmt, int(dpi))
+
+def js_versions():
+    import sys, numpy, pandas, scipy
+    return json.dumps({"python": sys.version.split()[0], "numpy": numpy.__version__,
+                       "pandas": pandas.__version__, "scipy": scipy.__version__})
+</script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.35.3/plotly.min.js"></script>
+<script>
+"use strict";
+const PYODIDE_VERSION = "314.0.7";
+const PYODIDE_INDEX = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
+const PYODIDE_MJS = PYODIDE_INDEX + "pyodide.mjs";
+const PACKAGES = ["numpy", "pandas", "scipy"];
+// Fixed specification (as in the paper's replication code). Not user-adjustable.
+const SPEC = Object.freeze({ alpha: 0.05, n_draws: 100, seed: 20261126, min_periods: 12 });
+
+// Static English text lives in the HTML (data-i18n) and is captured at start-up; the entries below are the
+// dynamic English strings and the Japanese translation.
+const I18N = {
+  en: {
+    specLine: "Fixed specification: doubly robust DID on person-level changes · at least 12 months on each side · 100 placebo draws per pseudo-district · 95% intervals · seed 20261126 · six-month event-study bins",
+    copied: "Copied.", copyFail: "Could not copy — select the text manually.",
+    rtLoading: "Runtime: loading", rtReady: "Runtime ready", rtFailed: "Runtime failed", rtMain: "main thread",
+    stWaiting: "waiting for the runtime…",
+    errRuntime: "The Python runtime could not be started.",
+    errRuntimeHints: "Checks: (1) open the downloaded HTML file in a normal browser tab (Chrome, Edge, Firefox ≥ 114, Safari ≥ 15) — not in a chat or file-manager preview pane; (2) the network must reach cdn.jsdelivr.net (several tens of MB on first use; corporate proxies sometimes block it); (3) reload the page once — a partially cached download can fail.",
+    envIframe: "This page appears to be embedded in a preview frame. Open the file directly in a browser tab; previews block the network access and the worker the runtime needs.",
+    envOld: "This browser lacks Web Workers, WebAssembly or TextDecoder. Use a current Chrome, Edge, Firefox or Safari.",
+    stLoading: "Loading the Python runtime (first time ≈ 20–60 s, then cached)…",
+    stReady: "Runtime ready.", stParsing: "Reading CSV…", stDemo: "Generating demo data…", stEst: "Building the cohort and estimating…",
+    stPlacebo: "Placebo draws: pseudo-district", stEvent: "Event study…", stDone: "Done in",
+    stFig: "Drawing the figure (loading matplotlib on first use)…",
+    errGzip: "This browser cannot open .gz files. Decompress the file and choose the .csv instead.",
+    errGzipRead: "The .gz file could not be decompressed; it may be damaged or incomplete.",
+    errCols: "Person identifier, month, outcome and exposure group must be four different columns.",
+    none: "(none)", rows: "rows", cols: "columns", badMonths: "unparseable months", months: "months",
+    designHint: "{first} to {last}: {pre} pre-period and {post} post-period months with this onset.",
+    designShort: "The analysis needs at least 12 months on each side.",
+    sig: "Interval excludes 0", nsig: "Interval includes 0", noInf: "No placebo inference", pretrend: "pre-trend p",
+    esName: "Exposed minus weighted controls", esAxis: "Exposed − controls", esX: "Months from policy onset", onsetMark: "policy onset",
+    plName: "Placebo estimates", plAxis: "Placebo draws", plX: "Placebo estimate", estMark: "estimate",
+    cap: "Top: event study in six-month bins (reference: the six months before onset); bars are 95% CIs from standard errors clustered by person. Bottom: estimates for same-sized placebo groups drawn from the pseudo-districts of the control areas (grey) and the estimate for the exposed group (blue line). Hover for values; the camera icon saves a PNG.",
+    capNoEs: "The event study needs at least two complete six-month bins before the onset and one after it.",
+    colExp: "Exposed", colCtl: "Controls", rowN: "Persons in the cohort", rowPre: "Pre-period mean", rowPost: "Post-period mean", rowChange: "Change",
+    rowRaw: "Unadjusted difference in changes", rowEst: "Doubly robust DID estimate", rowCi: "Placebo-based {pct} CI", rowP: "Two-sided placebo p",
+    rowRel: "Estimate / exposed pre-period mean", rowDist: "Pseudo-districts (placebo draws)", rowPre2: "Event-study pre-trend p", na: "not available",
+    modelKv: "Outcome <b>{y}</b> · exposure <b>{g}</b> · covariates <b>{cov}</b> · area <b>{area}</b> · sub-area <b>{block}</b> · onset <b>{onset}</b> · at least <b>{min}</b> months on each side · persons in the file <b>{nfile}</b>, not in the cohort <b>{nexcl}</b> · covariate cells <b>{cells}</b>",
+    warnFew: "Only {n} pseudo-district(s) are available; the placebo interval is itself imprecise.",
+    warnPre: "The pre-trend test rejects equal pre-period trajectories (p = {p}); the estimate should not be read as an effect dated to the onset.",
+    runtimeLbl: "runtime"
+  },
+  ja: {
+    eyebrow: "差の差分析 · 二重頑健推定 · プラセボ推論 · ブラウザ内で完結",
+    title: "個人×月のCSVパネルからの差の差（DID）推定",
+    inputs: "データと設定", privacy: "ファイルはブラウザ内で読み込まれ、外部へ送信されません（下の「セキュリティ」参照）。",
+    dropText: "CSV（.csv または .csv.gz）をここにドロップ、またはクリックして選択", demo: "デモデータを読み込む", template: "デモデータ（CSV）をダウンロード",
+    demoNote: "デモデータは乱数で、論文で分析したファイルと同じ形にしてあります（曝露群の1町と対照12市町の小さな月次パネル、政策開始後に減少を組み込み済み）。期間（2001-01〜2004-12、政策開始 2003-01）、市町村コード（99xxxx）、郵便番号（000-xxxx）はすべて架空です。",
+    columns: "列の指定", idCol: "個人ID", timeCol: "年月", yCol: "アウトカム（y）", groupCol: "曝露群（1 / 0）",
+    groupHint: "曝露地域の人を1、対照を0とします。個人ごとに固定です。",
+    covCols: "共変量（カテゴリ）",
+    covHint: "政策より前に決まっている属性をカテゴリで指定します（例：年齢階級、性別）。任意です。値が20種類を超える列は候補に出ません。介入前のアウトカムや、政策によって変わりうる変数では調整しないでください。",
+    areaCol: "地域（例：市町村）", blockCol: "小地域（例：郵便番号）",
+    areaHint: "推論にだけ使います。対照地域ごとに小地域を束ねて、曝露群と同じ規模の擬似地区を作ります。小地域を指定しない場合は対照地域そのものを1単位とし、地域を指定しない場合は点推定だけを示します。",
+    design: "デザイン", onsetLbl: "政策開始（介入後期間の最初の月）",
+    specTitle: "固定仕様（変更不可）",
+    specText: "個人ごとの変化（介入後の月平均 − 介入前の月平均）に対する二重頑健DID、対象は政策開始の前後それぞれ12か月以上の観察がある人、擬似地区あたりプラセボ抽出100回、95%区間、乱数シード 20261126、イベントスタディは6か月ごとの区間（基準は政策開始直前の6か月）。分析上の選択は上の「列」と「政策開始」だけで、いずれも保存される summary に記録されます。",
+    specLine: "固定仕様：個人の変化に対する二重頑健DID · 前後それぞれ12か月以上 · 擬似地区あたり100回のプラセボ抽出 · 95%区間 · シード 20261126 · 6か月区間のイベントスタディ",
+    run: "DID を実行", readingEst: "二重頑健DIDの推定値（1人1か月あたり）", readingRel: "曝露群の介入前平均に対する比",
+    plotTitle: "イベントスタディとプラセボ分布",
+    plotEmpty: "CSVを読み込んで実行すると、イベントスタディとプラセボ分布がここに表示されます。",
+    summaryTitle: "推定結果", reportTitle: "分析レポート",
+    dlSummary: "summary.txt を保存", dlCsv: "推定値（CSV）を保存", dlPdf: "図（PDF）を保存", dlPng: "図（PNG）を保存",
+    dlHint: "CSV には、すべての推定値、イベントスタディ、プラセボ推定値、重みづけ前後の共変量の均衡が入ります。PDF/PNG は matplotlib で描画します。初回は matplotlib の読み込みに時間がかかります。",
+    termsTitle: "利用・引用・誤用の防止について",
+    terms1: "ライセンス。コードとこのページは MIT ライセンス（リポジトリの LICENSE）で公開しています。著作権表示を残す限り、学術・機関・商用を問わず自由に利用・複製・改変・再配布できます。デモデータはブラウザ内で生成する乱数で、期間と地域コードは架空です。ご自身のデータから計算した出力はご自身のものです。",
+    terms2: "引用。ツールやその出力を論文・報告書・学位論文・政策文書に用いる場合は、このソフトウェアと、研究デザインを示した論文を引用してください（下にテキストと BibTeX。リポジトリの CITATION.cff は GitHub の「Cite this repository」に表示されます）。",
+    terms3: "誤用の防止。計算の妥当性は、その周囲の研究デザインに依存します。任意のパネルをこのページに通しても因果効果の推定にはなりません。曝露の定義、対照地域と共変量の選び方、政策開始の設定、推定値から言えることと言えないことを、下の論文で確かめたうえで出力を解釈・公表してください。誤用から導かれた結論について著者は責任を負いません。",
+    copyCite: "引用（テキスト）をコピー", copyBib: "BibTeX をコピー", copied: "コピーしました。", copyFail: "コピーできませんでした。テキストを選択してコピーしてください。",
+    howTitle: "読み方",
+    how1: "個人ごとに、政策開始の前後それぞれでアウトカムを月平均し、「介入後の平均 − 介入前の平均」を変化とします。推定値は、曝露群の変化と対照群の変化の差（差の差）で、Sant'Anna and Zhao (2020) の二重頑健推定量を用います。選んだ共変量カテゴリについて、曝露地域に住む傾向スコアと、対照群の変化の回帰の両方を使います。",
+    how2: "曝露地域は1つなので、個人の標本誤差だけに基づく標準誤差は不確実性を過小に見積もります（Conley and Taber, 2011; Ferman and Pinto, 2019）。そこで区間と p は、対照地域の擬似地区から同じ人数を抽出して曝露群とみなしたときに、どの程度の推定値が生じるかを基準にします。95%区間は「推定値 −（プラセボ推定値の97.5%点、2.5%点）」、両側 p は小さい方の裾の割合の2倍です。乱数シードにより僅かに変動します。",
+    how3: "イベントスタディは、政策開始直前の6か月を基準に、6か月ごとの群間差を個人と月の固定効果つきで示します。縦棒は個人の標本誤差だけを表し、プラセボに基づく区間より狭くなります。開始前の係数が0から離れていれば平行トレンドは疑わしく、事前トレンドの検定が棄却されないことは平行トレンドの証明にはなりません。",
+    how4: "推定値は、開始の前後とも十分な期間観察できた人についての、介入前の全期間の平均からの差です。基準とする期間と、誰がコホートに入るかに依存し、どのサービスが差を生んだか（生んだとすれば）は示しません。曝露地域が1つである以上、同じ時期にその地域だけで起きた別の出来事は排除できません。",
+    fmtTitle: "CSVの形式",
+    fmt1: "1行目はヘッダー、1行＝1人×1か月（行のない月は観察されていない月として扱います）。個人ID、年月（2021-09、2021/09、2021-09-01、202109 のいずれか）、数値のアウトカム、曝露列（1 / 0）、任意の共変量カテゴリ、推論用の地域と小地域のコード（任意）。アウトカムは読み込む前に整えてください（例：医療費の上限処理）。ページ側では変換しません。",
+    fmt2: "例（デモデータ）：<code>person_id, month, total_expenditure, outpatient_days, exposed, age_cell, sex, city_code, postal_code</code>。UTF-8 と Shift_JIS に対応し、日本語のヘッダーも使えます。大きなファイルはブラウザのメモリに保持されるので、必要な列だけに絞ってください。",
+    secTitle: "セキュリティ：データが外部に出ない理由",
+    sec1: "このページは静的ファイルで、背後にサーバー・データベース・送信フォームは存在しません。CSV はブラウザの File API でメモリに読み込まれ、同じタブ内の Web Worker に渡され、そこで Python（Pyodide, WebAssembly）がすべてを計算します。結果はそのメモリから描画され、ダウンロードもローカルで生成されます。",
+    sec2: "このページが行う通信は3種類のダウンロードだけで、いずれもデータとは無関係に、データ読み込みの前に行われます：cdn.jsdelivr.net からの Python 実行環境とパッケージ（Pyodide 314.0.7 に固定）、cdnjs.cloudflare.com からの Plotly、Google Fonts からの IBM Plex フォント。これらのリクエストにファイルの内容は一切含まれません。",
+    sec3: "ページ内に宣言した Content-Security-Policy をブラウザが強制します：通信先は cdn.jsdelivr.net のみ、フォーム送信は禁止、ネットワークからの画像読み込みも禁止（トラッキングピクセル不可）、スクリプトはこのファイルと固定した2つの CDN からのみ。仮にスクリプトが改変されても、他のホストへ接続を開くことはできません。",
+    sec4: "ご自身で検証できます：ブラウザの開発者ツール（F12）→ Network を開いて分析を実行し、すべてのリクエストが上記ホスト宛てで、POST が一つもないことを確認してください。さらに確実な方法として、「実行環境 準備完了」と表示された後にネットワークを切断しても、分析はそのまま動きます。",
+    sec5: "ツール全体は1つの可読な HTML ファイル（ソースは GitHub）で、CDN ライブラリ以外に難読化・圧縮されたコードはなく、ライブラリはバージョン固定です。GitHub Pages はファイルをそのまま配信するだけで、サーバー側のコードは動きません。",
+    sec6: "このページが保証しないこと：ブラウザ拡張機能や端末自体の安全性は利用者側の管理に属します。また CDN には通常のダウンロード要求（IP アドレス。データは含まれない）が届きます。ご自身の端末上でこの形で処理することがデータ利用契約で認められているかは、利用者側でご確認ください。完全オフライン運用が必要なら、Pyodide 一式をこのページと同じ場所に自前でホストできます。",
+    runTitle: "実行環境",
+    priv1: "Pyodide による WebAssembly 上の Python（numpy, pandas, scipy）を ES モジュール型 Web Worker で実行するため、計算中もページは固まりません。初回は数十MB のダウンロードに20〜60秒かかり、以後はブラウザのキャッシュでほぼ即時に起動します。最新の Chrome / Edge / Firefox（114以降）/ Safari（15以降）で、通常のページとして開いてください。チャット内のプレビューやサンドボックス化された iframe では、ネットワークと Worker が無効化されるため動きません。",
+    litTitle: "手法・結果・限界は論文を参照してください",
+    litIntro: "このページは計算を実行するだけです。背後にある研究デザイン — 曝露と政策開始の定義、対照地域の選び方、共変量、そして限界（処置地域が1つであること、自己選択されたコホート、基準期間や少数の大きな変化への依存）— は以下の論文に記述されています。出力を解釈・引用する前に必ずお読みください。",
+    litMethod: "手法", litPapers: "論文", litCode: "再現コード：",
+    ackTitle: "謝辞",
+    ackText: "本ツールは、JST 共創の場形成支援プログラム（COI-NEXT、JPMJPF2115）および大阪公立大学 都市シンクタンク共創研究グループ結成支援事業の支援を受けた研究の成果物です。",
+    footer: "コードとビルドスクリプト：",
+    rtLoading: "実行環境：読み込み中", rtReady: "実行環境 準備完了", rtFailed: "実行環境の起動に失敗", rtMain: "メインスレッド",
+    stWaiting: "実行環境の準備を待っています…",
+    errRuntime: "Python 実行環境を起動できませんでした。",
+    errRuntimeHints: "確認事項：(1) ダウンロードした HTML ファイルを通常のブラウザのタブ（Chrome / Edge / Firefox 114以降 / Safari 15以降）で開いてください。チャットやファイルマネージャーのプレビュー画面では動きません。(2) cdn.jsdelivr.net に接続できる必要があります（初回は数十MB。社内プロキシで遮断されることがあります）。(3) 一度ページを再読み込みしてください。途中まで取得したキャッシュが原因で失敗することがあります。",
+    envIframe: "このページはプレビュー枠の中に埋め込まれているようです。ファイルを直接ブラウザのタブで開いてください。プレビューでは実行環境に必要なネットワークと Worker が遮断されます。",
+    envOld: "このブラウザは Web Worker・WebAssembly・TextDecoder のいずれかに対応していません。最新の Chrome / Edge / Firefox / Safari をお使いください。",
+    stLoading: "Python 実行環境を読み込んでいます（初回は約20〜60秒、以後はキャッシュ）…",
+    stReady: "実行環境の準備ができました。", stParsing: "CSVを読み込んでいます…", stDemo: "デモデータを生成しています…", stEst: "コホートを作り、推定しています…",
+    stPlacebo: "プラセボ抽出：擬似地区", stEvent: "イベントスタディ…", stDone: "完了",
+    stFig: "図を描画しています（初回は matplotlib を読み込みます）…",
+    errGzip: "このブラウザーは .gz ファイルを開けません。解凍した .csv を選択してください。",
+    errGzipRead: ".gz ファイルを展開できませんでした。ファイルが壊れているか、不完全な可能性があります。",
+    errCols: "個人ID・年月・アウトカム・曝露群には、互いに異なる4つの列を指定してください。",
+    none: "（なし）", rows: "行", cols: "列", badMonths: "年月として解釈できない値", months: "か月",
+    designHint: "{first}〜{last}：この政策開始では、介入前 {pre} か月、介入後 {post} か月。",
+    designShort: "分析には前後それぞれ12か月以上が必要です。",
+    sig: "区間が0を含まない", nsig: "区間が0を含む", noInf: "プラセボ推論なし", pretrend: "事前トレンド p",
+    esName: "曝露群 − 重みづけ後の対照群", esAxis: "曝露群 − 対照群", esX: "政策開始からの月数", onsetMark: "政策開始",
+    plName: "プラセボ推定値", plAxis: "プラセボ抽出の数", plX: "プラセボ推定値", estMark: "推定値",
+    cap: "上：6か月区間のイベントスタディ（基準は政策開始直前の6か月）。縦棒は個人クラスタの標準誤差による95%信頼区間。下：対照地域の擬似地区から同じ人数を抽出したプラセボ群の推定値（灰）と、曝露群の推定値（青線）。ホバーで値を表示、カメラアイコンでPNG保存。",
+    capNoEs: "イベントスタディには、政策開始前に完全な6か月区間が2つ以上、開始後に1つ以上必要です。",
+    colExp: "曝露群", colCtl: "対照群", rowN: "コホートの人数", rowPre: "介入前の平均", rowPost: "介入後の平均", rowChange: "変化",
+    rowRaw: "未調整の差の差", rowEst: "二重頑健DIDの推定値", rowCi: "プラセボに基づく{pct}信頼区間", rowP: "両側プラセボ p",
+    rowRel: "推定値 ÷ 曝露群の介入前平均", rowDist: "擬似地区の数（プラセボ抽出数）", rowPre2: "イベントスタディの事前トレンド p", na: "算出不可",
+    modelKv: "アウトカム <b>{y}</b> · 曝露 <b>{g}</b> · 共変量 <b>{cov}</b> · 地域 <b>{area}</b> · 小地域 <b>{block}</b> · 政策開始 <b>{onset}</b> · 前後それぞれ <b>{min}</b> か月以上 · ファイル内の人数 <b>{nfile}</b>、コホート外 <b>{nexcl}</b> · 共変量セル <b>{cells}</b>",
+    warnFew: "擬似地区が {n} 個しかありません。プラセボに基づく区間そのものの精度が低くなります。",
+    warnPre: "事前トレンドの検定が棄却されました（p = {p}）。推定値を、政策開始を起点とする効果として読むことはできません。",
+    runtimeLbl: "実行環境"
+  }
+};
+let lang = (navigator.language || "").toLowerCase().startsWith("ja") ? "ja" : "en";
+const $ = (id) => document.getElementById(id);
+const T = () => I18N[lang];
+document.querySelectorAll("[data-i18n]").forEach(el => { const k = el.dataset.i18n; if (!(k in I18N.en)) I18N.en[k] = el.innerHTML; });
+function applyLang() {
+  document.documentElement.lang = lang;
+  $("lang-en").setAttribute("aria-pressed", lang === "en");
+  $("lang-ja").setAttribute("aria-pressed", lang === "ja");
+  document.querySelectorAll("[data-i18n]").forEach(el => { const k = el.dataset.i18n; if (T()[k]) el.innerHTML = T()[k]; });
+  if (typeof rtState !== "undefined") { setRuntime(rtState); checkEnvironment(); }
+  if (columns) { refreshNoneLabels(); updateDesignHint(); }
+  if (lastResult) renderAll(lastResult);
+}
+const fmtNum = (v, d = 2) => (v == null || Number.isNaN(v)) ? "—" : Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmtRaw = (v, d = 2) => (v == null || Number.isNaN(v)) ? "—" : Number(v).toFixed(d).replace(/^-(0(\.0+)?)$/, "$1");   // no negative zero
+const fmtInt = (v) => (v == null) ? "—" : Number(v).toLocaleString("en-US");
+const signed = (v, d = 2) => (v == null) ? "—" : (v > 0 ? "+" : "") + fmtNum(v, d);
+const tok = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const esc = (s) => String(s).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+
+/* ------------------------------------------------------------------ */
+/* Engine: Pyodide in a Web Worker (falls back to the main thread)      */
+/* ------------------------------------------------------------------ */
+function engineBody(ctx) {
+  // Runs inside an ES-module worker (or on the main thread as a fallback). `ctx.post(msg)` sends a
+  // message back to the page; `ctx.onMessage(fn)` registers the request handler; `ctx.loadPyodide`
+  // is the function imported from pyodide.mjs (Pyodide 314+ supports module workers only).
+  let pyodide = null, mplLoaded = false;
+  const send = (m, t) => ctx.post(m, t);
+  const call = (name, ...args) => {
+    const f = pyodide.globals.get(name);
+    try { return f(...args); } finally { f.destroy(); }
+  };
+  ctx.onMessage(async (msg) => {
+    const { id, type, payload } = msg;
+    const progress = (text) => send({ id, type: "progress", text });
+    try {
+      if (type === "init") {
+        pyodide = await ctx.loadPyodide({ indexURL: payload.indexURL });
+        await pyodide.loadPackage(payload.packages, { messageCallback: (m) => progress(m) });
+        pyodide.globals.set("js_progress", (s) => progress(String(s)));
+        pyodide.runPython(payload.core);
+        pyodide.runPython(payload.glue);
+        send({ id, type: "result", data: JSON.parse(call("js_versions")) });
+      } else if (type === "load") {
+        send({ id, type: "result", data: JSON.parse(call("js_load", payload.text)) });
+      } else if (type === "demo") {
+        send({ id, type: "result", data: JSON.parse(call("js_demo")) });
+      } else if (type === "demo_csv") {
+        send({ id, type: "result", data: String(call("js_demo_csv")) });
+      } else if (type === "months") {
+        send({ id, type: "result", data: JSON.parse(call("js_months", payload.time_col)) });
+      } else if (type === "run") {
+        send({ id, type: "result", data: JSON.parse(call("js_run", JSON.stringify(payload))) });
+      } else if (type === "figure") {
+        if (!mplLoaded) { await pyodide.loadPackage("matplotlib", { messageCallback: (m) => progress(m) }); mplLoaded = true; }
+        const proxy = call("js_figure", payload.fmt, payload.dpi);
+        const bytes = new Uint8Array(proxy.toJs()); proxy.destroy();
+        send({ id, type: "result", data: bytes }, [bytes.buffer]);
+      } else {
+        throw new Error("unknown request " + type);
+      }
+    } catch (e) {
+      send({ id, type: "error", message: String(e && e.message || e) });
+    }
+  });
+}
+
+class Engine {
+  constructor() { this.seq = 0; this.pending = new Map(); this.ready = null; this.mode = null; this.log = []; }
+  _handle(m) {
+    const p = this.pending.get(m.id); if (!p) return;
+    if (m.type === "progress") { p.onProgress && p.onProgress(m.text); return; }
+    this.pending.delete(m.id);
+    m.type === "error" ? p.reject(new Error(m.message)) : p.resolve(m.data);
+  }
+  _failAll(err) { for (const p of this.pending.values()) p.reject(err); this.pending.clear(); }
+  _startWorker() {
+    if (typeof Worker === "undefined") throw new Error("Web Workers are not available in this browser");
+    // ES-module worker built from a blob: works from https://, http:// and file://, needs no extra file.
+    const src = `import { loadPyodide } from ${JSON.stringify(PYODIDE_MJS)};\n(${engineBody.toString()})({ loadPyodide, post: (m, t) => self.postMessage(m, t || []), onMessage: (f) => { self.onmessage = (e) => f(e.data); } });`;
+    const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+    this.worker = new Worker(url, { type: "module" });
+    this.worker.onmessage = (e) => this._handle(e.data);
+    this.worker.onerror = (e) => { this.log.push("worker: " + (e.message || "error")); this._failAll(new Error(e.message || "The Web Worker failed to start (module import blocked?)")); };
+    this._send = (m) => this.worker.postMessage(m);
+    this.mode = "worker";
+  }
+  async _startMain() {
+    // Fallback: run Pyodide on the page's own thread (the UI pauses while a run computes).
+    const mod = await import(/* webpackIgnore: true */ PYODIDE_MJS);
+    let recv = null;
+    engineBody({ loadPyodide: mod.loadPyodide, post: (m) => setTimeout(() => this._handle(m), 0), onMessage: (f) => { recv = f; } });
+    this._send = (m) => recv(m);
+    this.mode = "main";
+  }
+  request(type, payload, onProgress) {
+    const id = ++this.seq;
+    return new Promise((resolve, reject) => { this.pending.set(id, { resolve, reject, onProgress }); this._send({ id, type, payload }); });
+  }
+  init(onProgress) {
+    if (!this.ready) {
+      const payload = () => ({ indexURL: PYODIDE_INDEX, packages: PACKAGES, core: $("did-core").textContent, glue: $("did-glue").textContent });
+      this.ready = (async () => {
+        try { this._startWorker(); return await this.request("init", payload(), onProgress); }
+        catch (e1) {
+          this.log.push("worker init: " + e1.message);
+          try { this.worker && this.worker.terminate(); } catch (e) { /* ignore */ }
+          this.pending.clear();
+          try { await this._startMain(); return await this.request("init", payload(), onProgress); }
+          catch (e2) { this.log.push("main-thread init: " + e2.message); throw new Error(e2.message || e1.message); }
+        }
+      })();
+      this.ready.catch(() => { this.ready = null; });
+    }
+    return this.ready;
+  }
+}
+const engine = new Engine();
+
+/* ------------------------------------------------------------------ */
+/* UI state                                                             */
+/* ------------------------------------------------------------------ */
+let columns = null, months = null, lastResult = null, fileName = "", rtState = "loading";
+const setStatus = (text, err = false) => { const s = $("status"); s.textContent = text || ""; s.classList.toggle("err", !!err); };
+const busy = (on) => { $("progress").classList.toggle("on", !!on); $("run").disabled = !!on || !months; };
+const friendlyError = (e) => { const lines = String(e && e.message || e).split("\n").map(s => s.trim()).filter(Boolean); return (lines[lines.length - 1] || String(e)).replace(/^ValueError:\s*/, ""); };
+function setRuntime(state, detail) {
+  rtState = state;
+  const c = $("rt-chip");
+  c.className = "chip " + (state === "ready" ? "ok" : state === "failed" ? "err" : "");
+  c.textContent = (state === "ready" ? T().rtReady : state === "failed" ? T().rtFailed : T().rtLoading) + (detail ? " · " + detail : "");
+}
+function showError(html) { const b = $("err-box"); b.hidden = !html; b.innerHTML = html || ""; }
+function runtimeFailure(e) {
+  const msg = esc(friendlyError(e));
+  setRuntime("failed"); setStatus("", false);
+  showError(`<b>${T().errRuntime}</b><br>${msg}<br><br>${T().errRuntimeHints}` + (engine.log.length ? `<br><code>${esc(engine.log.join(" | "))}</code>` : ""));
+}
+function checkEnvironment() {
+  const problems = [];
+  try { if (window.self !== window.top) problems.push(T().envIframe); } catch (e) { problems.push(T().envIframe); }
+  if (typeof Worker === "undefined" || typeof WebAssembly === "undefined" || typeof TextDecoder === "undefined") problems.push(T().envOld);
+  const w = $("env-warn"); w.hidden = !problems.length; w.innerHTML = problems.join("<br>");
+}
+
+async function ensureEngine() {
+  setRuntime("loading");
+  const v = await engine.init((m) => { setStatus(`${T().stLoading} ${m || ""}`); setRuntime("loading", m ? String(m).slice(0, 40) : ""); });
+  setRuntime("ready", engine.mode === "main" ? T().rtMain : "");
+  $("runtime").textContent = `Pyodide ${PYODIDE_VERSION} · Python ${v.python} · numpy ${v.numpy} · pandas ${v.pandas} · scipy ${v.scipy}` + (engine.mode === "main" ? " (main thread)" : "");
+}
+
+function decodeFile(buf) {
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(buf).replace(/^﻿/, ""); }
+  catch (e) { return new TextDecoder("shift_jis").decode(buf); }
+}
+
+// source: { text, name } for a CSV, or { demo: true }
+async function loadData(source) {
+  fileName = source.demo ? "demo_panel.csv" : source.name;
+  $("file-meta").textContent = `${fileName} · ${T().stWaiting}`;
+  showError("");
+  busy(true); setStatus(source.demo ? T().stDemo : T().stParsing);
+  try {
+    try { await ensureEngine(); } catch (e) { runtimeFailure(e); $("file-meta").textContent = ""; return; }
+    setStatus(source.demo ? T().stDemo : T().stParsing);
+    columns = source.demo ? await engine.request("demo", {}) : await engine.request("load", { text: source.text });
+    $("file-meta").textContent = `${fileName} — ${fmtInt(columns.n_rows)} ${T().rows}, ${columns.columns.length} ${T().cols}`;
+    fillColumnSelectors();
+    $("cols").disabled = false;
+    await refreshMonths();
+    if (source.demo && columns.demo_onset && months && months.includes(columns.demo_onset)) { $("onset").value = columns.demo_onset; updateDesignHint(); }
+    setStatus(T().stReady);
+  } catch (e) {
+    setStatus(friendlyError(e), true); months = null; $("design").disabled = true; $("file-meta").textContent = "";
+  } finally { busy(false); }
+}
+
+/* Column roles: suggestions only; the user decides. */
+const opt = (c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`;
+function fillColumnSelectors() {
+  const cols = columns.columns, used = new Set();
+  const pick = (cands, re) => { const free = cands.filter(c => !used.has(c.name)); const c = free.find(c => re.test(c.name)) || free[0]; if (c) used.add(c.name); return c; };
+  const byUnique = [...cols].sort((a, b) => b.n_unique - a.n_unique);
+  const idG = pick(byUnique.filter(c => !c.month || /id/i.test(c.name)), /(^|_)id$|person|uuid|識別|個人/i);
+  const timeG = pick(cols.filter(c => c.month).concat(cols), /month|ym|date|time|年月|日付/i);
+  const groupG = pick(cols.filter(c => c.binary), /expos|treat|group|曝露|処置|介入/i);
+  const yG = pick(cols.filter(c => c.numeric && !c.binary && !c.month), /outcome|cost|expend|steps|医療費|歩数|^y$/i);
+  const areaG = cols.filter(c => !used.has(c.name) && c.n_unique >= 2).find(c => /area|city|muni|town|region|市|町|地域/i.test(c.name)); if (areaG) used.add(areaG.name);
+  const blockG = cols.filter(c => !used.has(c.name) && c.n_unique >= 2).find(c => /block|postal|zip|district|郵便|町丁|小地域/i.test(c.name));
+  $("id-col").innerHTML = cols.map(opt).join(""); $("time-col").innerHTML = cols.map(opt).join("");
+  $("y-col").innerHTML = cols.filter(c => c.numeric).map(opt).join(""); $("group-col").innerHTML = cols.filter(c => c.binary).map(opt).join("");
+  const withNone = `<option value="">${T().none}</option>` + cols.map(opt).join("");
+  $("area-col").innerHTML = withNone; $("block-col").innerHTML = withNone;
+  if (idG) $("id-col").value = idG.name; if (timeG) $("time-col").value = timeG.name; if (yG) $("y-col").value = yG.name; if (groupG) $("group-col").value = groupG.name;
+  $("area-col").value = areaG ? areaG.name : ""; $("block-col").value = blockG ? blockG.name : "";
+  renderCovChecks(true);
+}
+function refreshNoneLabels() { for (const id of ["area-col", "block-col"]) { const o = $(id).querySelector('option[value=""]'); if (o) o.textContent = T().none; } }
+const roleCols = () => [$("id-col").value, $("time-col").value, $("y-col").value, $("group-col").value, $("area-col").value, $("block-col").value].filter(Boolean);
+const currentCovs = () => Array.from($("cov-cols").querySelectorAll("input:checked")).map(i => i.value);
+function renderCovChecks(reset) {
+  const taken = new Set(roleCols()), prev = new Set(currentCovs());
+  const cand = columns.columns.filter(c => !taken.has(c.name) && c.n_unique >= 2 && c.n_unique <= 20);
+  const guess = (c) => /age|sex|gender|female|male|性|年齢/i.test(c.name);
+  $("cov-cols").innerHTML = cand.map(c => `<label><input type="checkbox" value="${esc(c.name)}" ${(reset ? guess(c) : prev.has(c.name)) ? "checked" : ""}>${esc(c.name)} <span style="color:var(--muted)">(${c.n_unique})</span></label>`).join("") || `<span style="color:var(--muted);font-size:13px">—</span>`;
+}
+
+async function refreshMonths() {
+  const r = await engine.request("months", { time_col: $("time-col").value });
+  months = r.months.length >= 2 ? r.months : null;
+  $("onset").innerHTML = (months || []).map((m, i) => i === 0 ? "" : `<option value="${m}">${m}</option>`).join("");
+  if (months) $("onset").value = months[Math.max(1, Math.floor(months.length / 2))];
+  $("design").disabled = !months; $("run").disabled = !months;
+  updateDesignHint(r.bad);
+}
+let badMonths = 0;
+function updateDesignHint(bad) {
+  if (bad !== undefined) badMonths = bad;
+  if (!months) { $("design-hint").textContent = badMonths ? `${fmtInt(badMonths)} ${T().badMonths}` : ""; return; }
+  const idx = (m) => { const [y, mo] = m.split("-").map(Number); return y * 12 + mo; };
+  const on = $("onset").value, pre = idx(on) - idx(months[0]), post = idx(months[months.length - 1]) - idx(on) + 1;
+  $("design-hint").textContent = T().designHint.replace("{first}", months[0]).replace("{last}", months[months.length - 1]).replace("{pre}", pre).replace("{post}", post)
+    + (Math.min(pre, post) < SPEC.min_periods ? ` ${T().designShort}` : "") + (badMonths ? ` · ${fmtInt(badMonths)} ${T().badMonths}` : "");
+}
+
+async function run() {
+  if (!months) return;
+  showError("");
+  const main = [$("id-col").value, $("time-col").value, $("y-col").value, $("group-col").value];
+  if (main.some(v => !v) || new Set(main).size < 4) { setStatus(T().errCols, true); return; }
+  const cfg = { id_col: main[0], time_col: main[1], y_col: main[2], group_col: main[3], cov_cols: currentCovs(),
+                area_col: $("area-col").value, block_col: $("area-col").value ? $("block-col").value : "", onset: $("onset").value, ...SPEC };
+  busy(true); setStatus(T().stEst);
+  try {
+    const res = await engine.request("run", cfg, (m) => {
+      if (m === "event study") setStatus(T().stEvent);
+      else if (m.startsWith("('placebo'")) { const mm = m.match(/(\d+), (\d+)\)/); setStatus(`${T().stPlacebo} ${mm ? mm[1] + " / " + mm[2] : ""}`); }
+    });
+    res.config = cfg; lastResult = res;
+    renderAll(res);
+    setStatus(`${T().stDone} ${res.seconds.toFixed(1)} s`);
+  } catch (e) { setStatus(friendlyError(e), true); }
+  finally { busy(false); }
+}
+
+/* ------------------------------------------------------------------ */
+/* Rendering                                                            */
+/* ------------------------------------------------------------------ */
+function renderAll(res) {
+  $("reading").hidden = false; $("results").classList.remove("hidden");
+  const s = res.summary, pct = ((1 - res.alpha) * 100).toString().replace(/\.0+$/, "") + "%", hasCi = s.ci_lower != null;
+  $("ci-label").textContent = pct + " CI";
+  $("est").textContent = signed(s.estimate);
+  $("est-ci").textContent = hasCi ? `[${fmtNum(s.ci_lower)}, ${fmtNum(s.ci_upper)}]` : T().na;
+  $("rel").textContent = s.relative == null ? "—" : signed(s.relative * 100, 1);
+  const sig = hasCi && (s.ci_lower > 0 || s.ci_upper < 0);
+  const chip = $("sig-chip"); chip.textContent = !hasCi ? T().noInf : sig ? T().sig : T().nsig; chip.className = "chip " + (!hasCi ? "warn" : sig ? "ok" : "warn");
+  $("p-chip").textContent = (hasCi ? `p = ${fmtRaw(s.p_value, 3)}` : "p —") + (s.pretrend_p != null ? ` · ${T().pretrend} ${fmtRaw(s.pretrend_p, 3)}` : ""); $("p-chip").className = "chip";
+
+  const row2 = (lbl, a, b) => `<tr><td>${lbl}</td><td>${a}</td><td>${b}</td></tr>`, row1 = (lbl, a) => `<tr><td>${lbl}</td><td colspan="2">${a}</td></tr>`;
+  $("summary-table").innerHTML = `<tr><th></th><th>${T().colExp}</th><th>${T().colCtl}</th></tr>` +
+    row2(T().rowN, fmtInt(s.n_exposed), fmtInt(s.n_controls)) + row2(T().rowPre, fmtNum(s.pre_exposed), fmtNum(s.pre_controls)) +
+    row2(T().rowPost, fmtNum(s.post_exposed), fmtNum(s.post_controls)) + row2(T().rowChange, signed(s.post_exposed - s.pre_exposed), signed(s.post_controls - s.pre_controls)) +
+    `<tr class="sep"><td colspan="3"></td></tr>` +
+    row1(T().rowRaw, signed(s.did_unadjusted)) + row1(T().rowEst, signed(s.estimate)) +
+    row1(T().rowCi.replace("{pct}", pct), hasCi ? `[${fmtNum(s.ci_lower)}, ${fmtNum(s.ci_upper)}]` : T().na) + row1(T().rowP, hasCi ? fmtRaw(s.p_value, 3) : T().na) +
+    row1(T().rowRel, s.relative == null ? "—" : signed(s.relative * 100, 1) + "%") +
+    row1(T().rowDist, `${fmtInt(s.n_districts)} (${fmtInt(s.n_placebo)})`) + row1(T().rowPre2, s.pretrend_p == null ? T().na : fmtRaw(s.pretrend_p, 3));
+  $("report").textContent = res.report_text;
+
+  const c = res.cols;
+  $("model-kv").innerHTML = T().modelKv.replace("{y}", esc(c.y)).replace("{g}", esc(c.group)).replace("{cov}", c.covs.length ? c.covs.map(esc).join(", ") : "—")
+    .replace("{area}", c.area ? esc(c.area) : "—").replace("{block}", c.block ? esc(c.block) : "—").replace("{onset}", res.onset).replace("{min}", res.min_periods)
+    .replace("{nfile}", fmtInt(s.n_persons_in_file)).replace("{nexcl}", fmtInt(s.n_excluded)).replace("{cells}", fmtInt(s.n_cells)) + `<br>${T().specLine}`
+    + (res.notes.length ? `<br>${res.notes.map(esc).join("; ")}` : "");
+  const warns = [];
+  if (hasCi && s.n_districts < 20) warns.push(T().warnFew.replace("{n}", s.n_districts));
+  if (s.pretrend_p != null && s.pretrend_p < 0.05) warns.push(T().warnPre.replace("{p}", fmtRaw(s.pretrend_p, 3)));
+  const w = $("model-warn"); w.hidden = !warns.length; w.innerHTML = warns.join("<br>");
+  drawPlot(res);
+}
+
+function drawPlot(res) {
+  const fg = tok("--fg"), muted = tok("--muted"), line = tok("--line"), C = { es: tok("--c-es"), band: tok("--c-es-band"), bar: tok("--c-bar") };
+  const s = res.summary, es = res.event_study, traces = [], shapes = [], annotations = [];
+  const ax = (title, extra = {}) => ({ title: { text: title, font: { size: 12, color: muted } }, tickfont: { size: 11, color: muted }, gridcolor: line, zeroline: false, linecolor: line, ...extra });
+  if (es.length) {
+    const x = es.map(r => r.bin * 6 + 3);
+    traces.push({ x, y: es.map(r => r.coef), customdata: es.map(r => [r.from, r.to, r.lower, r.upper]), mode: "lines+markers", name: T().esName, xaxis: "x", yaxis: "y",
+      line: { color: C.es, width: 1.5 }, marker: { color: C.es, size: 7 }, error_y: { type: "data", array: es.map(r => r.upper - r.coef), color: C.band, thickness: 1.6, width: 4 },
+      hovertemplate: "%{customdata[0]} – %{customdata[1]}<br>%{y:,.2f} [%{customdata[2]:,.2f}, %{customdata[3]:,.2f}]<extra></extra>" });
+    shapes.push({ type: "line", xref: "x", x0: 0, x1: 0, yref: "y domain", y0: 0, y1: 1, line: { color: fg, width: 1, dash: "dash" } },
+                { type: "line", xref: "x domain", x0: 0, x1: 1, yref: "y", y0: 0, y1: 0, line: { color: muted, width: 1, dash: "dot" } });
+    annotations.push({ x: 0, y: 1, xref: "x", yref: "y domain", text: `${T().onsetMark} ${res.onset}`, showarrow: false, xanchor: "left", yanchor: "top", font: { size: 11, color: muted }, xshift: 4 });
+  }
+  if (res.hist) {
+    const e = res.hist.edges, mid = e.slice(0, -1).map((v, i) => (v + e[i + 1]) / 2);
+    traces.push({ x: mid, y: res.hist.counts, type: "bar", width: e[1] - e[0], name: T().plName, xaxis: "x2", yaxis: "y2", marker: { color: C.bar }, hovertemplate: "%{x:,.2f}: %{y}<extra></extra>" });
+    shapes.push({ type: "line", xref: "x2", x0: s.estimate, x1: s.estimate, yref: "y2 domain", y0: 0, y1: 1, line: { color: C.es, width: 2.5 } });
+    annotations.push({ x: s.estimate, y: 1, xref: "x2", yref: "y2 domain", text: `${T().estMark} ${signed(s.estimate)} · p = ${fmtRaw(s.p_value, 3)}`, showarrow: false,
+      xanchor: s.estimate < (e[0] + e[e.length - 1]) / 2 ? "left" : "right", yanchor: "top", font: { size: 12, color: C.es }, xshift: s.estimate < (e[0] + e[e.length - 1]) / 2 ? 6 : -6 });
+  }
+  let plRange;   // keep the estimate inside the placebo panel even when it lies beyond every placebo draw
+  if (res.hist) { const e = res.hist.edges, lo = Math.min(e[0], s.estimate), hi = Math.max(e[e.length - 1], s.estimate), pad = 0.04 * (hi - lo); plRange = [lo - pad, hi + pad]; }
+  const layout = {
+    margin: { l: 70, r: 16, t: 10, b: 44 }, paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)", showlegend: false, bargap: 0.04,
+    font: { family: tok("--font-body"), color: fg }, hoverlabel: { font: { family: tok("--font-mono"), size: 12 } },
+    xaxis: ax(T().esX, { domain: [0, 1], anchor: "y", dtick: 6 }), yaxis: ax(T().esAxis, { domain: [0.58, 1], tickformat: "," }),
+    xaxis2: ax(T().plX, { domain: [0, 1], anchor: "y2", tickformat: ",", range: plRange }), yaxis2: ax(T().plAxis, { domain: [0, 0.42], tickformat: "," }),
+    shapes, annotations
+  };
+  $("plot-empty")?.remove();
+  Plotly.react("plot", traces, layout, { displayModeBar: true, displaylogo: false, responsive: true, modeBarButtonsToRemove: ["lasso2d", "select2d"], toImageButtonOptions: { format: "png", filename: "did_plot", scale: 2 } });
+  $("plot-cap").textContent = T().cap + (es.length ? "" : " " + T().capNoEs);
+}
+
+/* ------------------------------------------------------------------ */
+/* Downloads                                                            */
+/* ------------------------------------------------------------------ */
+function download(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+const base = () => (fileName || "data").replace(/\.[^.]+$/, "");
+$("dl-summary").addEventListener("click", () => {
+  if (!lastResult) return;
+  const r = lastResult, c = r.cols;
+  const head = `# DID (browser) — ${new Date().toISOString()}\n# file: ${fileName}\n# person identifier: ${c.id}; month: ${c.time}\n# outcome: ${c.y}\n# exposure group: ${c.group}\n# covariates: ${c.covs.join(", ") || "none"}\n# area: ${c.area || "none"}; sub-area: ${c.block || "none"}\n# policy onset: ${r.onset}; observed months: ${r.first_month} .. ${r.last_month}; minimum months on each side: ${r.min_periods}\n# fixed specification: doubly robust DID on person-level changes; placebo draws per pseudo-district=${r.n_draws}; alpha=${r.alpha}; seed=${r.seed}; event-study bins=6 months\n\n`;
+  const txt = head + "=== Summary ===\n" + r.summary_text + "\n\n=== Detailed Report ===\n" + r.report_text + "\n";
+  download(new Blob([txt], { type: "text/plain;charset=utf-8" }), `did_summary_${base()}.txt`);
+});
+$("dl-csv").addEventListener("click", () => { if (lastResult) download(new Blob([lastResult.estimates_csv], { type: "text/csv;charset=utf-8" }), `did_estimates_${base()}.csv`); });
+async function figure(fmt) {
+  if (!lastResult) return;
+  const btns = [$("dl-pdf"), $("dl-png")]; btns.forEach(b => b.disabled = true);
+  busy(true); setStatus(T().stFig);
+  try {
+    const bytes = await engine.request("figure", { fmt, dpi: fmt === "png" ? 300 : 200 }, (m) => setStatus(`${T().stFig} ${m || ""}`));
+    download(new Blob([bytes], { type: fmt === "pdf" ? "application/pdf" : "image/png" }), `did_plot_${base()}.${fmt}`);
+    setStatus("");
+  } catch (e) { setStatus(friendlyError(e), true); }
+  finally { busy(false); btns.forEach(b => b.disabled = false); }
+}
+$("dl-pdf").addEventListener("click", () => figure("pdf"));
+$("dl-png").addEventListener("click", () => figure("png"));
+async function copyText(id, msgOk) {
+  const txt = $(id).textContent;
+  try { await navigator.clipboard.writeText(txt); $("copy-msg").textContent = msgOk; }
+  catch (e) { const ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); $("copy-msg").textContent = msgOk; } catch (e2) { $("copy-msg").textContent = T().copyFail; } ta.remove(); }
+  setTimeout(() => { $("copy-msg").textContent = ""; }, 2500);
+}
+$("copy-cite").addEventListener("click", () => copyText("cite-text", T().copied));
+$("copy-bib").addEventListener("click", () => copyText("cite-bib", T().copied));
+$("tmpl").addEventListener("click", async () => {
+  busy(true); setStatus(T().stDemo);
+  try {
+    try { await ensureEngine(); } catch (e) { runtimeFailure(e); return; }
+    const csv = await engine.request("demo_csv", {});
+    download(new Blob([csv], { type: "text/csv;charset=utf-8" }), "demo_panel.csv");
+    setStatus(T().stReady);
+  } catch (e) { setStatus(friendlyError(e), true); } finally { busy(false); }
+});
+$("demo").addEventListener("click", () => loadData({ demo: true }));
+
+/* ------------------------------------------------------------------ */
+/* Wiring                                                               */
+/* ------------------------------------------------------------------ */
+const drop = $("drop");
+async function gunzipIfNeeded(buf) {
+  const h = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+  if (h.length < 2 || h[0] !== 0x1f || h[1] !== 0x8b) return buf;            // not gzip: use as is
+  if (typeof DecompressionStream === "undefined") throw new Error(T().errGzip);
+  try { return await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer(); }
+  catch (e) { throw new Error(T().errGzipRead); }
+}
+async function handleFile(f) {
+  if (!f) return;
+  try { const buf = await gunzipIfNeeded(await f.arrayBuffer()); await loadData({ text: decodeFile(buf), name: f.name }); }
+  catch (e) { $("file-meta").textContent = String(e && e.message ? e.message : e); }
+}
+$("file").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; handleFile(f); });
+["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => handleFile(e.dataTransfer.files[0]));
+$("time-col").addEventListener("change", async () => { renderCovChecks(false); busy(true); try { await refreshMonths(); setStatus(""); } catch (e) { setStatus(friendlyError(e), true); } finally { busy(false); } });
+for (const id of ["id-col", "y-col", "group-col", "area-col", "block-col"]) $(id).addEventListener("change", () => renderCovChecks(false));
+$("onset").addEventListener("change", () => updateDesignHint());
+$("run").addEventListener("click", run);
+$("lang-en").addEventListener("click", () => { lang = "en"; applyLang(); });
+$("lang-ja").addEventListener("click", () => { lang = "ja"; applyLang(); });
+applyLang();
+setRuntime("loading");
+checkEnvironment();
+const mq = window.matchMedia("(prefers-color-scheme: dark)");
+const retheme = () => { if (lastResult) drawPlot(lastResult); };
+mq.addEventListener ? mq.addEventListener("change", retheme) : mq.addListener(retheme);
+new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+// Warm up the runtime in the background so the first run is faster.
+window.addEventListener("load", () => { ensureEngine().then(() => { if (!$("status").textContent || $("status").textContent.startsWith(T().stLoading)) setStatus(T().stReady); }).catch(runtimeFailure); });
+</script>
+</body>
+</html>
